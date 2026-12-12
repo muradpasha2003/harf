@@ -1,0 +1,4 @@
+build/
+harf_tests
+harf_demo
+*.o
