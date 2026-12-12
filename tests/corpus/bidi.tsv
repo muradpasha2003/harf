@@ -1,0 +1,15 @@
+# harf bidi corpus
+# Expected values are derived from UAX #9 rule L2 by hand: a right-to-left
+# letter is level 1, embedded Latin and digits are level 2, then runs are
+# reversed from the highest level down to the lowest odd level.
+# Columns: base direction (1 = RTL paragraph) TAB input hex TAB expected hex
+1	0645 0631 062D 0628 0627	0627 0628 062D 0631 0645
+1	0645 0631 062D 0628 0627 0020 0031 0032 0033	0031 0032 0033 0020 0627 0628 062D 0631 0645
+1	0645 0631 062D 0628 0627 0020 0045 0053 0050 0033 0032	0045 0053 0050 0033 0032 0020 0627 0628 062D 0631 0645
+0	0061 0062 0063 0020 0645 0631 062D 0628 0627	0061 0062 0063 0020 0627 0628 062D 0631 0645
+0	0061 0062 0063	0061 0062 0063
+0	0031 0032 0033	0031 0032 0033
+# A whole phrase: two Arabic words around an embedded Latin word. This is the
+# case that caught the neutral-resolution bug: the spaces must stay between the
+# runs, not pile up on one side of the Latin word.
+1	FEDF FEEE FEA3 FE94 0020 0045 0053 0050 0033 0032 0020 FE9F FE8E FEEB FEB0 FE93	FE93 FEB0 FEEB FE8E FE9F 0020 0045 0053 0050 0033 0032 0020 FE94 FEA3 FEEE FEDF
