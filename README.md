@@ -25,31 +25,6 @@ right-to-left runs, embedded Latin words and digits into visual order).
 LVGL, the most common embedded GUI, has a hand-written table for this. Its own
 tracker says the table is incomplete:
 
-Arabic text shaping and bidi for displays that can only paint one code point at
-a time.
-
-Small C library, no dependencies, no `malloc`, no floating point. C99, compiles
-as C and as C++. Written for LVGL, TFT_eSPI, LovyanGFX, Adafruit_GFX and
-anything else that hands a font one character at a time.
-
-```c
-uint32_t visual[64];
-size_t len;
-
-/* shape then reorder, ready to draw right-to-left */
-harf_render(codepoints, count, /*base_rtl=*/1, visual, 64, &len);
-```
-
-## Why this exists
-
-Passing Arabic to a display driver gives you disconnected letters in the wrong
-order. Two separate jobs have to happen first: **shaping** (picking the right
-form of each letter, and fusing the lam-alef pair) and **bidi** (putting
-right-to-left runs, embedded Latin words and digits into visual order).
-
-LVGL, the most common embedded GUI, has a hand-written table for this. Its own
-tracker says the table is incomplete:
-
 - https://github.com/lvgl/lvgl/issues/10960, "Text shaping interface with
   pluggable engines" (open): *"LVGL has its own shaping engine, but it covers
   only some scripts, and right now there's no clean way to plug in a more
@@ -168,3 +143,4 @@ reasoning written in the file.
 ## Licence
 
 MIT. See `LICENSE`.
+
