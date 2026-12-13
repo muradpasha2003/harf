@@ -25,6 +25,31 @@ right-to-left runs, embedded Latin words and digits into visual order).
 LVGL, the most common embedded GUI, has a hand-written table for this. Its own
 tracker says the table is incomplete:
 
+Arabic text shaping and bidi for displays that can only paint one code point at
+a time.
+
+Small C library, no dependencies, no `malloc`, no floating point. C99, compiles
+as C and as C++. Written for LVGL, TFT_eSPI, LovyanGFX, Adafruit_GFX and
+anything else that hands a font one character at a time.
+
+```c
+uint32_t visual[64];
+size_t len;
+
+/* shape then reorder, ready to draw right-to-left */
+harf_render(codepoints, count, /*base_rtl=*/1, visual, 64, &len);
+```
+
+## Why this exists
+
+Passing Arabic to a display driver gives you disconnected letters in the wrong
+order. Two separate jobs have to happen first: **shaping** (picking the right
+form of each letter, and fusing the lam-alef pair) and **bidi** (putting
+right-to-left runs, embedded Latin words and digits into visual order).
+
+LVGL, the most common embedded GUI, has a hand-written table for this. Its own
+tracker says the table is incomplete:
+
 - https://github.com/lvgl/lvgl/issues/10960, "Text shaping interface with
   pluggable engines" (open): *"LVGL has its own shaping engine, but it covers
   only some scripts, and right now there's no clean way to plug in a more
@@ -71,17 +96,28 @@ Named so nobody is surprised:
 
 ## Size
 
-Measured with `gcc -Os` on x86-64, `size` on the object files:
+Measured with `gcc (Ubuntu 11.4.0-1ubuntu1~22.04) 11.4.0 -Os` on x86-64, `size` on
+the object files:
 
 | item | bytes |
 |---|---|
-| `src/harf_tables.c` (238 letters, 107 marks, 4 ligatures, 7 join-causing) | 3240 |
-| `src/harf.c` | 3034 |
+| `src/harf_tables.c` (237 letters, 107 marks, 4 ligatures) | 3196 |
+| `src/harf.c` | 2924 |
+| total `.text` | 6120 |
 
-About 6.3 KB of flash in total, no RAM beyond your buffers.
+About 6.1 KB of flash in total, and no static RAM: zero `.data`, zero `.bss`.
+
+The only RAM is what you pass in, plus a fixed stack scratch inside the
+convenience wrappers: 1 KB in `harf_render` (256 code points maximum per call)
+and 2 KB in `harf_shape_utf8`. Call `harf_shape` and `harf_reorder` directly if
+you would rather not spend that stack.
 
 Fits in the flash of an ESP32 alongside everything else, and in an AVR if you
 trim the table.
+
+An earlier version of this section said 5.7 KB and 2,636 bytes for `harf.c`.
+That was a measurement error, not a different build; the numbers above are what
+`size` reports for these sources.
 
 ## Build and test
 
