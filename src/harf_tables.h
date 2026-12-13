@@ -42,6 +42,11 @@ extern const size_t harf_letters_count;
 extern const harf_ligature_t harf_ligatures[];
 extern const size_t harf_ligatures_count;
 
+/* Join-causing characters that have no presentation form of their own
+ * (ZWJ and the other format characters with joining type C). */
+extern const uint16_t harf_join_causing[];
+extern const size_t harf_join_causing_count;
+
 extern const uint16_t harf_transparent[];
 extern const size_t harf_transparent_count;
 
