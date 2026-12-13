@@ -47,8 +47,13 @@ def parse_joining_types(path):
 
     DerivedJoiningType.txt is the file that carries the transparent marks;
     ArabicShaping.txt only lists the non-default ones.
+
+    Join-causing characters outside the Arabic ranges are collected too: ZWJ
+    is script-neutral and appears in ordinary Arabic text, and a shaper that
+    ignores it breaks every ZWJ sequence a font or a caller relies on.
     """
     joining = {}
+    join_causing = set()
     with open(path, encoding="utf-8") as handle:
         for line in handle:
             line = line.split("#", 1)[0].strip()
@@ -68,9 +73,11 @@ def parse_joining_types(path):
             else:
                 first = last = int(span, 16)
             for cp in range(first, last + 1):
+                if jt == "C":
+                    join_causing.add(cp)
                 if in_arabic_ranges(cp):
                     joining[cp] = jt
-    return joining
+    return joining, join_causing
 
 
 def parse_presentation_forms(path):
@@ -104,9 +111,14 @@ def parse_presentation_forms(path):
 
 def build_letters(joining, forms):
     letters = []
-    for cp in sorted(joining):
-        jt = joining[cp]
-        if jt == "T" or jt == "U":
+    candidates = set(joining) | {cp for cp in forms if in_arabic_ranges(cp)}
+    for cp in sorted(candidates):
+        jt = joining.get(cp, "U")
+        if jt == "T":
+            continue
+        if jt == "U" and not forms.get(cp):
+            # Non-joining and no presentation form: nothing to shape, and it
+            # does not belong in the letter table.
             continue
         entry = forms.get(cp, {})
         letters.append(
@@ -120,6 +132,12 @@ def build_letters(joining, forms):
 
 
 def joining_type(joining, cp):
+    return joining.get(cp, "U")
+
+
+def joining_type_with_causing(joining, join_causing, cp):
+    if cp in join_causing:
+        return "C"
     return joining.get(cp, "U")
 
 
@@ -137,7 +155,7 @@ def joins_backward(jt):
     return jt in ("D", "R", "C")
 
 
-def reference_shape(text, joining, forms, ligature_map):
+def reference_shape(text, joining, forms, ligature_map, join_causing=frozenset()):
     """Shape Arabic text into presentation forms.
 
     Returns a list of code points. Non-Arabic characters pass through.
@@ -157,13 +175,16 @@ def reference_shape(text, joining, forms, ligature_map):
             j += 1
         return j
 
+    def jt_of(cp):
+        return joining_type_with_causing(joining, join_causing, cp)
+
     out = []
     i = 0
     while i < count:
         cp = cps[i]
-        jt = joining_type(joining, cp)
+        jt = jt_of(cp)
 
-        if jt in ("U", "T") or cp not in forms:
+        if jt == "T" or cp not in forms:
             # Not a shaped letter: pass through. Join-causing characters keep
             # their own code point (tatweel, ZWJ).
             out.append(cp)
@@ -172,12 +193,8 @@ def reference_shape(text, joining, forms, ligature_map):
 
         prev_index = prev_significant(i)
         next_index = next_significant(i)
-        prev_can_join = prev_index >= 0 and joins_forward(
-            joining_type(joining, cps[prev_index])
-        )
-        next_can_join = next_index < count and joins_backward(
-            joining_type(joining, cps[next_index])
-        )
+        prev_can_join = prev_index >= 0 and joins_forward(jt_of(cps[prev_index]))
+        next_can_join = next_index < count and joins_backward(jt_of(cps[next_index]))
 
         # Lam followed by an alef variant becomes one ligature glyph.
         if cp == 0x0644 and next_index < count:
@@ -185,6 +202,8 @@ def reference_shape(text, joining, forms, ligature_map):
             if (0x0644, alef) in ligature_map:
                 isolated_cp, final_cp = ligature_map[(0x0644, alef)]
                 out.append(final_cp if prev_can_join else isolated_cp)
+                # Marks between the two letters stay, after the ligature.
+                out.extend(cps[i + 1 : next_index])
                 i = next_index + 1
                 continue
 
@@ -203,7 +222,8 @@ def reference_shape(text, joining, forms, ligature_map):
         elif jt == "L":
             form = entry.get("initial", cp) if next_can_join else entry.get("isolated", cp)
         else:
-            form = cp
+            # Non-joining, but some of them (hamza) have an isolated form.
+            form = entry.get("isolated", cp)
         out.append(form)
         i += 1
 
@@ -222,7 +242,7 @@ def main():
     out_tables = sys.argv[3] if len(sys.argv) > 3 else "src/harf_tables.c"
     out_corpus = sys.argv[4] if len(sys.argv) > 4 else "tests/corpus/shaping.tsv"
 
-    joining = parse_joining_types(joining_types)
+    joining, join_causing = parse_joining_types(joining_types)
     forms, ligatures = parse_presentation_forms(unicode_data)
 
     # The shaper only applies the required Arabic ligatures: lam followed by
@@ -272,6 +292,20 @@ def main():
     # Tatweel is join-causing and keeps its own code point.
     cases.append([0x0628, 0x0640, 0x0628])
 
+    # ZWJ is join-causing and stays in the output; ZWNJ breaks the join.
+    cases.append([0x0628, 0x200D, 0x0628])
+    cases.append([0x0628, 0x200D])
+    cases.append([0x0628, 0x200C, 0x0628])
+    cases.append([0x0644, 0x200C, 0x0627])
+
+    # Non-joining letters that still have an isolated presentation form.
+    cases.append([0x0621])
+    cases.append([0x0628, 0x0621])
+
+    # Marks between a lam and an alef stay in the output, after the ligature.
+    cases.append([0x0644, 0x064E, 0x0627])
+    cases.append([0x0628, 0x0644, 0x0650, 0x0627])
+
     # Mixed script: Latin and digits pass through untouched.
     cases.append([0x0645, 0x0631, 0x062D, 0x0628, 0x0627, 0x0020] + [ord(c) for c in "ESP32"])
 
@@ -284,7 +318,9 @@ def main():
         handle.write("# input codepoints (hex) <TAB> expected codepoints (hex)\n")
         for case in cases:
             text = "".join(chr(cp) for cp in case)
-            expected = reference_shape(text, joining, forms, ligature_map)
+            expected = reference_shape(
+                text, joining, forms, ligature_map, join_causing
+            )
             handle.write("%s\t%s\n" % (hexseq(case), hexseq(expected)))
 
     # ---- C tables ----
@@ -313,6 +349,14 @@ def main():
         handle.write("};\n\n")
         handle.write("const size_t harf_ligatures_count = %d;\n\n" % len(ligature_map))
 
+        handle.write("const uint16_t harf_join_causing[] = {\n")
+        causing = sorted(cp for cp in join_causing if cp <= 0xFFFF)
+        for start in range(0, len(causing), 8):
+            chunk = causing[start : start + 8]
+            handle.write("    " + ", ".join("0x%04X" % cp for cp in chunk) + ",\n")
+        handle.write("};\n\n")
+        handle.write("const size_t harf_join_causing_count = %d;\n\n" % len(causing))
+
         handle.write("const uint16_t harf_transparent[] = {\n")
         for start in range(0, len(transparent), 8):
             chunk = transparent[start : start + 8]
@@ -320,8 +364,9 @@ def main():
         handle.write("};\n\n")
         handle.write("const size_t harf_transparent_count = %d;\n" % len(transparent))
 
-    print("wrote %s (%d letters, %d ligatures, %d transparent)"
-          % (out_tables, len(letters), len(ligature_map), len(transparent)))
+    print("wrote %s (%d letters, %d ligatures, %d transparent, %d join-causing)"
+          % (out_tables, len(letters), len(ligature_map), len(transparent),
+             len(join_causing)))
     print("wrote %s (%d cases)" % (out_corpus, len(cases)))
 
 
