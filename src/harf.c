@@ -3,7 +3,7 @@
 #include "harf.h"
 #include "harf_tables.h"
 
-#define HARF_VERSION_STRING "0.1.0"
+#define HARF_VERSION_STRING "0.1.1"
 
 const char *harf_version(void) { return HARF_VERSION_STRING; }
 
@@ -55,6 +55,29 @@ static int is_transparent(uint32_t cp)
     return 0;
 }
 
+static int is_join_causing(uint32_t cp)
+{
+    size_t lo = 0;
+    size_t hi = harf_join_causing_count;
+
+    if (cp > 0xFFFFu) {
+        return 0;
+    }
+
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (harf_join_causing[mid] == (uint16_t)cp) {
+            return 1;
+        }
+        if (harf_join_causing[mid] < (uint16_t)cp) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0;
+}
+
 static const harf_ligature_t *find_ligature(uint32_t first, uint32_t second)
 {
     size_t i;
@@ -70,7 +93,15 @@ static const harf_ligature_t *find_ligature(uint32_t first, uint32_t second)
 
 static uint8_t joining_of(uint32_t cp)
 {
-    const harf_letter_t *letter = find_letter(cp);
+    const harf_letter_t *letter;
+
+    /* ZWJ and the other join-causing format characters carry a join but have
+     * no presentation form, so they are not in the letter table. */
+    if (is_join_causing(cp)) {
+        return HARF_JT_C;
+    }
+
+    letter = find_letter(cp);
     if (letter != NULL) {
         return letter->joining;
     }
@@ -168,6 +199,20 @@ harf_status harf_shape(const uint32_t *src, size_t src_len, uint32_t *dst,
                         return HARF_ERR_BUFFER_TOO_SMALL;
                     }
                     dst[out++] = prev_joins ? lig->fin : lig->iso;
+                    /* Marks between the lam and the alef belong to the pair.
+                     * They are transparent for joining, but dropping them
+                     * would lose the harakat the caller typed, so they are
+                     * emitted after the ligature glyph. */
+                    {
+                        size_t k;
+                        for (k = i + 1; k < next_index; k++) {
+                            if (out >= dst_cap) {
+                                *dst_len = out;
+                                return HARF_ERR_BUFFER_TOO_SMALL;
+                            }
+                            dst[out++] = src[k];
+                        }
+                    }
                     i = next_index + 1;
                     continue;
                 }
@@ -195,6 +240,11 @@ harf_status harf_shape(const uint32_t *src, size_t src_len, uint32_t *dst,
                 case HARF_JT_L:
                     form = next_joins && letter->ini ? letter->ini
                                                      : (letter->iso ? letter->iso : cp);
+                    break;
+                case HARF_JT_U:
+                    /* Non-joining, but some of them (hamza) still have an
+                     * isolated presentation form that display fonts expect. */
+                    form = letter->iso ? letter->iso : cp;
                     break;
                 default:
                     form = cp;
