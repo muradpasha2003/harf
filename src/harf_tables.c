@@ -6,6 +6,7 @@
 
 const harf_letter_t harf_letters[] = {
     {0x0620, HARF_JT_D, 0x0000, 0x0000, 0x0000, 0x0000},
+    {0x0621, HARF_JT_U, 0xFE80, 0x0000, 0x0000, 0x0000},
     {0x0622, HARF_JT_R, 0xFE81, 0xFE82, 0x0000, 0x0000},
     {0x0623, HARF_JT_R, 0xFE83, 0xFE84, 0x0000, 0x0000},
     {0x0624, HARF_JT_R, 0xFE85, 0xFE86, 0x0000, 0x0000},
@@ -244,7 +245,7 @@ const harf_letter_t harf_letters[] = {
     {0x08C8, HARF_JT_D, 0x0000, 0x0000, 0x0000, 0x0000},
 };
 
-const size_t harf_letters_count = 237;
+const size_t harf_letters_count = 238;
 
 const harf_ligature_t harf_ligatures[] = {
     {0x0644, 0x0622, 0xFEF5, 0xFEF6},
@@ -254,6 +255,12 @@ const harf_ligature_t harf_ligatures[] = {
 };
 
 const size_t harf_ligatures_count = 4;
+
+const uint16_t harf_join_causing[] = {
+    0x0640, 0x07FA, 0x0883, 0x0884, 0x0885, 0x180A, 0x200D,
+};
+
+const size_t harf_join_causing_count = 7;
 
 const uint16_t harf_transparent[] = {
     0x0610, 0x0611, 0x0612, 0x0613, 0x0614, 0x0615, 0x0616, 0x0617,
