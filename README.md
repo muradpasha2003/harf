@@ -48,6 +48,8 @@ says exactly what the output should be.
   typographic ligatures are deliberately not applied.
 - **Diacritics** are transparent for joining and are kept in the output, so a
   renderer can draw them.
+- **ZWJ and ZWNJ** with the joining behaviour Unicode gives them: ZWJ is
+  join-causing and stays in the output, ZWNJ breaks the join.
 - **Bidi subset**: a single paragraph, right-to-left or left-to-right base
   direction, embedded Latin runs and digits ordered correctly. This is the part
   of UAX #9 a single-line display needs, not the whole algorithm.
@@ -73,10 +75,10 @@ Measured with `gcc -Os` on x86-64, `size` on the object files:
 
 | item | bytes |
 |---|---|
-| `src/harf_tables.c` (237 letters, 107 marks, 4 ligatures) | 3196 |
-| `src/harf.c` | 2636 |
+| `src/harf_tables.c` (238 letters, 107 marks, 4 ligatures, 7 join-causing) | 3240 |
+| `src/harf.c` | 3034 |
 
-About 5.7 KB of flash in total, no RAM beyond your buffers.
+About 6.3 KB of flash in total, no RAM beyond your buffers.
 
 Fits in the flash of an ESP32 alongside everything else, and in an AVR if you
 trim the table.
