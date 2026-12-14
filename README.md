@@ -76,11 +76,11 @@ the object files:
 
 | item | bytes |
 |---|---|
-| `src/harf_tables.c` (237 letters, 107 marks, 4 ligatures) | 3196 |
-| `src/harf.c` | 2924 |
-| total `.text` | 6120 |
+| `src/harf_tables.c` (237 letters, 107 marks, 4 ligatures) | 3240 |
+| `src/harf.c` | 3034 |
+| total `.text` | 6274 |
 
-About 6.1 KB of flash in total, and no static RAM: zero `.data`, zero `.bss`.
+About 6.3 KB of flash in total, and no static RAM: zero `.data`, zero `.bss`.
 
 The only RAM is what you pass in, plus a fixed stack scratch inside the
 convenience wrappers: 1 KB in `harf_render` (256 code points maximum per call)
@@ -90,9 +90,10 @@ you would rather not spend that stack.
 Fits in the flash of an ESP32 alongside everything else, and in an AVR if you
 trim the table.
 
-An earlier version of this section said 5.7 KB and 2,636 bytes for `harf.c`.
-That was a measurement error, not a different build; the numbers above are what
-`size` reports for these sources.
+Measured on the current sources, 14 Dec 2026. An earlier version of this
+section said 5.7 KB and 2,636 bytes for `harf.c`: that was a measurement error
+in the first case and a stale figure in the second, because `harf.c` changed
+after it was taken. Re-measure with `size` rather than adjusting these by hand.
 
 ## Build and test
 
