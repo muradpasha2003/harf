@@ -95,6 +95,24 @@ section said 5.7 KB and 2,636 bytes for `harf.c`: that was a measurement error
 in the first case and a stale figure in the second, because `harf.c` changed
 after it was taken. Re-measure with `size` rather than adjusting these by hand.
 
+## Conformance
+
+It passes all 36 vectors in the [Arabic shaping conformance
+kit](https://github.com/muradpasha2003/arabic-shaping-conformance), a set whose
+every expected value is derived from the Unicode data files rather than copied
+from an implementation:
+
+```sh
+git clone https://github.com/muradpasha2003/arabic-shaping-conformance
+make -C arabic-shaping-conformance/adapters/harf HARF_DIR=$PWD
+node arabic-shaping-conformance/run.mjs \
+  --adapter "arabic-shaping-conformance/adapters/harf/harf_adapter"
+```
+
+That kit's `RESULTS.md` records the version, date and command behind every row
+it publishes, including the rows that fail. Passing 36 vectors is not a claim of
+correctness: the kit says plainly what those vectors do not cover.
+
 ## Build and test
 
 ```sh
