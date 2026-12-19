@@ -13,3 +13,8 @@
 # case that caught the neutral-resolution bug: the spaces must stay between the
 # runs, not pile up on one side of the Latin word.
 1	FEDF FEEE FEA3 FE94 0020 0045 0053 0050 0033 0032 0020 FE9F FE8E FEEB FEB0 FE93	FE93 FEB0 FEEB FE8E FE9F 0020 0045 0053 0050 0033 0032 0020 FE94 FEA3 FEEE FEDF
+# Rule W4: a single separator between two digits is part of the number, so
+# the digits keep their order instead of the separator being pulled out.
+1	0031 002C 0032 0033 0034	0031 002C 0032 0033 0034
+1	0628 0020 0031 002C 0032 0033 0034 0020 0628	0628 0020 0031 002C 0032 0033 0034 0020 0628
+1	0031 0032 003A 0033 0030	0031 0032 003A 0033 0030

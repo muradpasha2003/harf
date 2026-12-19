@@ -1,10 +1,10 @@
 # harf
 
-Arabic text shaping and bidi for displays that can only paint one code point at
-a time.
+Arabic text shaping, bidi and line breaking for displays that can only paint
+one code point at a time.
 
 Small C library, no dependencies, no `malloc`, no floating point. C99, compiles
-as C and as C++. Written for LVGL, TFT_eSPI, LovyanGFX, Adafruit_GFX and
+as C and as C++. Written for TFT_eSPI, LovyanGFX, Adafruit_GFX, LVGL and
 anything else that hands a font one character at a time.
 
 ```c
@@ -15,28 +15,37 @@ size_t len;
 harf_render(codepoints, count, /*base_rtl=*/1, visual, 64, &len);
 ```
 
+```c
+harf_glyph_t glyphs[160];
+harf_line_t lines[8];
+size_t glyph_count, line_count;
+
+/* break into lines that fit 240 pixels, shape and order each one */
+harf_layout(codepoints, count, /*base_rtl=*/1, &font, 240,
+            glyphs, 160, &glyph_count, lines, 8, &line_count);
+```
+
 ## Why this exists
 
 Passing Arabic to a display driver gives you disconnected letters in the wrong
-order. Two separate jobs have to happen first: **shaping** (picking the right
-form of each letter, and fusing the lam-alef pair) and **bidi** (putting
-right-to-left runs, embedded Latin words and digits into visual order).
+order, and the drivers people actually use on a microcontroller have no answer
+for it: TFT_eSPI, LovyanGFX and Adafruit_GFX hand the font one character at a
+time and expect the caller to have dealt with the text already.
 
-LVGL, the most common embedded GUI, has a hand-written table for this. Its own
-tracker says the table is incomplete:
+Three jobs have to happen before the first pixel. **Shaping**: picking the right
+form of each letter and fusing the lam-alef pair. **Bidi**: putting
+right-to-left runs, embedded Latin words and digits into visual order. And
+**line breaking**, which has to come first, because it is the one that needs to
+know which letters join: a break placed inside a connection leaves a final form
+dangling at the edge of the screen and an initial form at the start of the next
+line, which is not a word any more.
 
-- https://github.com/lvgl/lvgl/issues/10960, "Text shaping interface with
-  pluggable engines" (open): *"LVGL has its own shaping engine, but it covers
-  only some scripts, and right now there's no clean way to plug in a more
-  complete one."*
-- A comment on that issue documents the failure mode: *"The built-in Arabic
-  shaping ... uses a hand-written table. Letters that aren't in it (e.g., Urdu)
-  aren't shaped, and joins break in a text area, which shapes its text more
-  than once."*
-
-`harf` is a shaping engine small enough to run on a 240x240 board, with a table
-generated from Unicode's own data rather than typed by hand, and a corpus that
-says exactly what the output should be.
+Most libraries offer the first two, if any. `harf` does all three in about 8 KB
+of flash, with a table generated from Unicode's own data rather than typed by
+hand, and a corpus that says exactly what the output should be. LVGL has a
+hand-written shaper of its own and a tracker full of requests to plug in better
+ones ([issue #10960](https://github.com/lvgl/lvgl/issues/10960)); the drivers
+below have nothing at all.
 
 ## What it does
 
@@ -51,11 +60,70 @@ says exactly what the output should be.
 - **ZWJ and ZWNJ** with the joining behaviour Unicode gives them: ZWJ is
   join-causing and stays in the output, ZWNJ breaks the join.
 - **Bidi subset**: a single paragraph, right-to-left or left-to-right base
-  direction, embedded Latin runs and digits ordered correctly. This is the part
-  of UAX #9 a single-line display needs, not the whole algorithm.
+  direction, embedded Latin runs and digits ordered correctly, and a separator
+  between two digits (the comma in `1,234`, the colon in `12:30`) kept inside
+  the number instead of being pulled out of it. This is the part of UAX #9 a
+  single-line display needs, not the whole algorithm.
+- **Line breaking and layout** in one call: break at spaces, never inside a
+  joined pair, shape each line on its own, order it for the display, and hand
+  back the glyphs with their advances.
 - **UTF-8 helpers**, because embedded code often holds strings as UTF-8.
 - Never longer than its input: one code point in, at most one out, and a
   lam-alef pair produces one.
+
+## Line layout
+
+`harf_layout()` is the whole pipeline: it takes code points, a pixel width and a
+font, and returns lines whose glyphs are ready to draw.
+
+```c
+harf_font_t font;            /* advance per code point, in pixels */
+harf_glyph_t glyphs[160];    /* all lines share this array */
+harf_line_t lines[8];
+
+font.first = 0xFE70;         /* the range the glyphs come from */
+font.last = 0xFEFF;
+font.advances = advances;    /* uint8_t per code point */
+font.fallback = 8;           /* anything outside the range */
+
+harf_layout(codepoints, count, 1, &font, 240,
+            glyphs, 160, &glyph_count, lines, 8, &line_count);
+
+for (i = 0; i < line_count; i++) {
+    int32_t x = 240 - lines[i].width;   /* right-align an RTL line */
+    for (k = 0; k < lines[i].glyph_count; k++) {
+        harf_glyph_t *g = &glyphs[lines[i].first_glyph + k];
+        draw(x, y, g->cp);
+        x += g->advance;
+    }
+    y += line_height;
+}
+```
+
+Glyphs come back in visual order, so you draw them left to right whatever the
+paragraph direction. The rules behind the breaks:
+
+- **Words first.** A line takes the longest run of words that fits. Words end at
+  a space or a zero width space; U+00A0 is not a break.
+- **A line never ends between a letter and its marks.** A mark travels with the
+  letter it belongs to.
+- **A word is only split when it is wider than the whole line.** Then the break
+  goes at a boundary where the two letters do not join, if there is one that
+  keeps the line at least half full. Otherwise the fullest boundary wins and the
+  join is split, which reshapes the two halves on their own: the reader sees two
+  fragments of a word instead of one word broken across two lines. That is the
+  one case where a connection is lost, and it is unavoidable without
+  hyphenation, which Arabic does not have.
+- **Lam-alef is one glyph** and is never split.
+- **Spaces at a break belong to neither line.** They do not count towards the
+  width and they are not drawn. A mark that follows a space goes with it, since
+  it has no letter to attach to.
+
+Bidi is applied per line, which is what UAX #9 rule L1 asks for at the end of a
+line. What that does not cover is listed under "What it does not do yet".
+
+The example in `examples/arduino/HarfWrap` is the version to start from: it
+fills the advance table from the display and draws the lines.
 
 ## What it does not do yet
 
@@ -63,11 +131,17 @@ Named so nobody is surprised:
 
 - No font rasterisation and no glyph atlas. You bring a font that has the
   presentation forms, or a bitmap font built from one.
-- No line wrapping. Breaking a line *after* shaping is the next piece, because
-  that is exactly the bug in LVGL text areas.
-- No bracket pairing (UAX #9 rule N0), no explicit embedding codes (LRE/RLE/PDF),
-  no multi-paragraph text.
-- No kashida, no justification, no mark positioning for Uthmani text.
+- Line breaking is greedy and word based. No hyphenation, no optimal
+  (Knuth-Plass) breaking, no justification, no kashida.
+- The bidi subset is not the whole of UAX #9: no bracket pairing (rule N0) and
+  no mirroring, so a parenthesis keeps its shape in right-to-left text; no
+  explicit embedding codes (LRE/RLE/PDF/isolates); no multi-paragraph text. A
+  neutral character at the edge of a line takes the paragraph direction, because
+  each line is resolved on its own.
+- No mark positioning for Uthmani text: marks are emitted after their letter and
+  the font decides where they land.
+- A line holds at most 256 code points. Text that would need more is broken
+  there, which is wider than any display this is for.
 
 ## Size
 
@@ -76,24 +150,24 @@ the object files:
 
 | item | bytes |
 |---|---|
-| `src/harf_tables.c` (237 letters, 107 marks, 4 ligatures) | 3240 |
-| `src/harf.c` | 3034 |
-| total `.text` | 6274 |
+| `src/harf_tables.c` (238 letters, 107 marks, 4 ligatures) | 3240 |
+| `src/harf.c` (shaping, bidi, line breaking) | 5178 |
+| total `.text` | 8418 |
 
-About 6.3 KB of flash in total, and no static RAM: zero `.data`, zero `.bss`.
+About 8.4 KB of flash in total, and no static RAM: zero `.data`, zero `.bss`.
 
-The only RAM is what you pass in, plus a fixed stack scratch inside the
-convenience wrappers: 1 KB in `harf_render` (256 code points maximum per call)
-and 2 KB in `harf_shape_utf8`. Call `harf_shape` and `harf_reorder` directly if
-you would rather not spend that stack.
+The only RAM is what you pass in, plus fixed stack scratch inside the
+convenience wrappers: 1 KB in `harf_render` and in `harf_layout` (256 code
+points per line, 256 bytes of bidi levels), and 2 KB in `harf_shape_utf8`. Call
+`harf_shape` and `harf_reorder` directly, or pass smaller buffers, if you would
+rather not spend that stack.
 
 Fits in the flash of an ESP32 alongside everything else, and in an AVR if you
 trim the table.
 
-Measured on the current sources, 14 Dec 2026. An earlier version of this
-section said 5.7 KB and 2,636 bytes for `harf.c`: that was a measurement error
-in the first case and a stale figure in the second, because `harf.c` changed
-after it was taken. Re-measure with `size` rather than adjusting these by hand.
+Measured on the current sources, 19 Dec 2026. An earlier version of this
+section said 5.7 KB, which was a measurement error, and then 6.3 KB before line
+breaking existed. Re-measure with `size` rather than adjusting these by hand.
 
 ## Conformance
 
@@ -111,7 +185,8 @@ node arabic-shaping-conformance/run.mjs \
 
 That kit's `RESULTS.md` records the version, date and command behind every row
 it publishes, including the rows that fail. Passing 36 vectors is not a claim of
-correctness: the kit says plainly what those vectors do not cover.
+correctness: the kit says plainly what those vectors do not cover. It covers
+shaping, not line breaking.
 
 ## Build and test
 
@@ -120,6 +195,7 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build --output-on-failure
 ./build/harf_demo "لوحة ESP32 جاهزة"
+./build/harf_demo "لوحة ESP32 جاهزة" 120
 ```
 
 Or without CMake:
@@ -130,11 +206,12 @@ make test
 
 ## API
 
-See `src/harf.h`. Four functions do the work:
+See `src/harf.h`. Five functions do the work:
 
 - `harf_shape()` - shape code points into presentation forms
 - `harf_reorder()` - put a shaped run into visual order
-- `harf_render()` - both, the usual pipeline
+- `harf_render()` - both, for one line
+- `harf_layout()` - break into lines, then both, for each line
 - `harf_shape_utf8()` - the shaping call for UTF-8 strings
 
 ## Where the expected outputs come from
@@ -156,10 +233,18 @@ The corpus was then checked against two independent implementations:
   non-ligature cases. The lam-alef cases are not comparable this way because
   that font draws lam-alef as two glyphs instead of a GSUB ligature.
 
-`tests/corpus/bidi.tsv` cases are derived by hand from UAX #9 rule L2, with the
-reasoning written in the file.
+`tests/corpus/bidi.tsv` cases are derived by hand from UAX #9 rules L2 and W4,
+with the reasoning written in the file.
+
+`tests/corpus/wrap.tsv` cases are derived by hand from the breaking rules above:
+each one records where the lines should start and end, and the runner checks the
+glyphs of every line against `harf_render()` of exactly that slice. The cases are
+the ones a naive implementation gets wrong: a word wider than the line with
+every letter joined, a break that would land between a letter and its joining
+neighbour, a mark at the boundary, lam-alef at the boundary, Arabic mixed with
+Latin and digits, a zero width space, an exact fit, and text that does not fit
+even one letter.
 
 ## Licence
 
 MIT. See `LICENSE`.
-

@@ -1,0 +1,74 @@
+# harf line breaking corpus
+#
+# Every expected value here is worked out from the rules by hand, not recorded
+# from the implementation: a line takes the longest run of words that fits, a
+# word break is a space or a zero width space, a line never starts with a mark,
+# and a word wider than the whole line is broken at a boundary that keeps the
+# join when one keeps at least half the line.
+#
+# Columns: base direction (1 = RTL) TAB max width px TAB advance px per glyph
+# TAB input hex TAB expected lines as start:end,start:end
+#
+# Advance is uniform, so a line of n glyphs is 10*n pixels wide.
+
+# 1. Short text, one line.
+1	100	10	0628 064A 062A	0:3
+
+# 2. Two words that do not fit together: break at the space, the space is
+# dropped, the second line starts after it.
+1	50	10	0628 064A 062A 0020 0633 0639 064A 062F	0:3,4:8
+
+# 3. Three words, greedy: the second word fits on the first line but the third
+# does not.
+1	60	10	0628 064A 062A 0020 0633 0639 064A 062F 0020 0643 0628 064A 0631	0:3,4:8,9:13
+
+# 4. A word wider than the whole line, every letter joined to the next: there
+# is no boundary that keeps the join, so the fullest one wins and the halves
+# are shaped on their own.
+1	50	10	0628 0628 0628 0628 0628 0628 0628 0628 0628 0628 0628 0628	0:5,5:10,10:12
+
+# 5. "والمستشفى" wider than the line. The only join-free boundaries are after
+# the waw and after the alef, at 10 and 20 pixels: both are less than half the
+# line, so they are refused and the join is split at the fullest boundary.
+1	50	10	0648 0627 0644 0645 0633 062A 0634 0641 0649	0:5,5:9
+
+# 6. A join-free boundary past the middle of the line is worth taking: after
+# the alef at 40 pixels of 60 the letters stop joining, so the line ends there
+# instead of splitting the join at 60.
+1	60	10	0628 0628 0628 0627 0628 0628 0628 0628	0:4,4:8
+
+# 7. "الاستقلالية" wider than the line. Lam-alef is one glyph, so six code
+# points are five glyphs and 50 pixels: the fullest break is after "الاستق".
+1	50	10	0627 0644 0627 0633 062A 0642 0644 0627 0644 064A 0629	0:6,6:11
+
+# 8. A mark belongs to the letter before it: the line may not end between them,
+# so it ends one letter earlier and the mark travels with its base.
+1	50	10	0628 0628 0628 0628 0628 064E	0:4,4:6
+
+# 9. Lam-alef is one glyph: the break lands before the lam, never between the
+# lam and the alef.
+1	50	10	0628 0628 0628 0628 0628 0644 0627	0:5,5:7
+
+# 10. Arabic, Latin and digits on one line, RTL paragraph.
+1	120	10	0645 0631 062D 0628 0627 0020 0045 0053 0050 0033 0032 0020 062C 0627 0647 0632 0629	0:11,12:17
+
+# 11. Spaces at a break belong to neither line: the leading spaces are dropped
+# and the trailing one does not count towards the width.
+1	30	10	0020 0020 0628 064A 062A 0020	2:5
+
+# 12. Exact fit: 30 pixels in 30 pixels is one line.
+1	30	10	0628 064A 062A	0:3
+
+# 13. A zero width space is a break opportunity and takes no room.
+1	40	10	0628 062A 200B 0628 062A 0628	0:2,3:6
+
+# 14. Lam-alef wider than the line: it is one glyph and is not split, so the
+# line overflows rather than taking the pair apart.
+1	5	10	0628 0020 0644 0627	0:1,2:4
+
+# 15. Left-to-right paragraph: Latin first, then Arabic.
+0	50	10	0061 0062 0063 0020 0645 0631 062D 0628 0627	0:3,4:9
+
+# 16. Nothing fits, not even one letter: the line overflows rather than
+# standing still, so the layout always makes progress.
+1	5	10	0628 064A	0:1,1:2

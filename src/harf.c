@@ -3,7 +3,7 @@
 #include "harf.h"
 #include "harf_tables.h"
 
-#define HARF_VERSION_STRING "0.1.1"
+#define HARF_VERSION_STRING "0.2.0"
 
 const char *harf_version(void) { return HARF_VERSION_STRING; }
 
@@ -310,6 +310,15 @@ static int class_of(uint32_t cp)
     return HARF_CLASS_ON;
 }
 
+/* UAX #9 rule W4: a single separator between two digits is part of the
+ * number, so "1,234" and "12:30" stay one left-to-right run instead of being
+ * torn apart by the right-to-left text around them. */
+static int is_number_separator(uint32_t cp)
+{
+    return cp == ',' || cp == '.' || cp == ':' || cp == '/' || cp == '+' ||
+           cp == '-';
+}
+
 static void reverse_range(uint32_t *buf, size_t start, size_t end)
 {
     while (start + 1 < end) {
@@ -350,6 +359,11 @@ harf_status harf_reorder(const uint32_t *src, size_t src_len, int base_rtl,
      * an RTL one, and digits read left-to-right in both. */
     for (i = 0; i < src_len; i++) {
         int cls = class_of(src[i]);
+        if (cls == HARF_CLASS_ON && is_number_separator(src[i]) && i > 0 &&
+            i + 1 < src_len && class_of(src[i - 1]) == HARF_CLASS_EN &&
+            class_of(src[i + 1]) == HARF_CLASS_EN) {
+            cls = HARF_CLASS_EN;
+        }
         if (cls == HARF_CLASS_R) {
             levels[i] = 1;
         } else if (cls == HARF_CLASS_L) {
@@ -458,6 +472,350 @@ harf_status harf_render(const uint32_t *src, size_t src_len, int base_rtl,
         return status;
     }
     return harf_reorder(shaped, shaped_len, base_rtl, dst, dst_cap, dst_len);
+}
+
+/* ---------- line layout ---------- */
+
+/* A line never holds more than this many code points: it is the size of the
+ * shaping scratch, and it is far wider than any display this library is for.
+ * Text that would need more is broken at this limit. */
+#define HARF_MAX_LINE_CODEPOINTS 256
+
+/* Space and zero width space end a word and are dropped at a line break.
+ * U+00A0 (no-break space) deliberately is not here. */
+static int is_space_cp(uint32_t cp)
+{
+    return cp == 0x0020u || cp == 0x200Bu;
+}
+
+/* Format characters that carry a join or a break but paint nothing. */
+static int is_format_cp(uint32_t cp)
+{
+    return cp == 0x200Bu || cp == 0x200Cu || cp == 0x200Du || cp == 0xFEFFu;
+}
+
+static uint16_t advance_of(const harf_font_t *font, uint32_t cp)
+{
+    if (is_format_cp(cp)) {
+        return 0;
+    }
+    if (font->advances != NULL && cp >= font->first && cp <= font->last) {
+        return (uint16_t)font->advances[cp - font->first];
+    }
+    return font->fallback;
+}
+
+/* A space before src[i], so a piece may end there. */
+static int breaks_at_space(const uint32_t *src, size_t i)
+{
+    return i > 0 && is_space_cp(src[i - 1]);
+}
+
+/* The nearest letter at or after i, looking past marks. */
+static size_t letter_at_or_after(const uint32_t *src, size_t len, size_t i)
+{
+    while (i < len && is_transparent(src[i])) {
+        i++;
+    }
+    return i < len ? i : (size_t)-1;
+}
+
+/* Does a ligature start at src[i], with the letter before it? Lam-alef is one
+ * glyph, so a break between the two would take it apart. */
+static int starts_ligature(const uint32_t *src, size_t i)
+{
+    size_t prev = previous_significant(src, i);
+
+    if (prev == (size_t)-1) {
+        return 0;
+    }
+    return find_ligature(src[prev], src[i]) != NULL;
+}
+
+/* A position a word may be split at: never before a mark, which belongs to
+ * the letter before it, never inside a lam-alef pair, which is one glyph, and
+ * never after a ZWJ, which joins forwards. */
+static int is_cluster_boundary(const uint32_t *src, size_t len, size_t i)
+{
+    if (i == 0 || i >= len) {
+        return 0;
+    }
+    if (is_transparent(src[i])) {
+        return 0;
+    }
+    if (src[i - 1] == 0x200Du) {
+        return 0;
+    }
+    if (starts_ligature(src, i)) {
+        return 0;
+    }
+    return 1;
+}
+
+/* Would a break before src[i] cut a connection between two letters? Marks are
+ * transparent, so the test looks past them to the nearest letters, which is
+ * what stops a break landing between a letter and its joining neighbour. */
+static int splits_join(const uint32_t *src, size_t len, size_t i)
+{
+    size_t prev = previous_significant(src, i);
+    size_t next = letter_at_or_after(src, len, i);
+
+    if (prev == (size_t)-1 || next == (size_t)-1) {
+        return 0;
+    }
+    return joins_forward(src[prev]) && joins_backward(src[next]);
+}
+
+/* End of the visible text: trailing spaces are dropped, they belong to the
+ * break and not to the line. */
+static size_t trim_end(const uint32_t *src, size_t from, size_t to)
+{
+    while (to > from && is_space_cp(src[to - 1])) {
+        to--;
+    }
+    return to;
+}
+
+/* Shape and order one line, and add up its advances. On success buf holds the
+ * line in visual order, ready to be copied into the glyph array. */
+static harf_status layout_line(const uint32_t *src, size_t len, int base_rtl,
+                               const harf_font_t *font, uint32_t *buf,
+                               size_t *shaped_len, int32_t *width)
+{
+    size_t shaped = 0;
+    size_t i;
+    int32_t total = 0;
+    harf_status status;
+
+    status = harf_shape(src, len, buf, HARF_MAX_LINE_CODEPOINTS, &shaped);
+    if (status != HARF_OK) {
+        *shaped_len = 0;
+        *width = 0;
+        return status;
+    }
+    /* In place is safe: harf_reorder copies before it reverses. */
+    status = harf_reorder(buf, shaped, base_rtl, buf, HARF_MAX_LINE_CODEPOINTS,
+                          &shaped);
+    if (status != HARF_OK) {
+        *shaped_len = 0;
+        *width = 0;
+        return status;
+    }
+    for (i = 0; i < shaped; i++) {
+        total += advance_of(font, buf[i]);
+    }
+    *shaped_len = shaped;
+    *width = total;
+    return HARF_OK;
+}
+
+/* No word break fits: break inside the word.
+ *
+ * A break that keeps the letters joined is worth a shorter line, so the last
+ * boundary that does not split a join wins, provided the line stays at least
+ * half full; otherwise the fullest boundary wins and the join is split, which
+ * reshapes the two halves on their own. When not even one cluster fits, the
+ * line overflows rather than standing still. */
+static harf_status layout_force_break(const uint32_t *src, size_t src_len,
+                                      size_t pos, int base_rtl,
+                                      const harf_font_t *font, int32_t max_width,
+                                      uint32_t *buf, size_t *end)
+{
+    size_t limit = pos + HARF_MAX_LINE_CODEPOINTS;
+    size_t last_fit = 0;
+    size_t last_clean = 0;
+    size_t first_boundary = 0;
+    int32_t last_clean_width = 0;
+    size_t i;
+
+    if (limit > src_len) {
+        limit = src_len;
+    }
+
+    for (i = pos + 1; i <= limit; i++) {
+        size_t shaped_len = 0;
+        int32_t width = 0;
+        harf_status status;
+
+        if (!is_cluster_boundary(src, src_len, i)) {
+            continue;
+        }
+        if (first_boundary == 0) {
+            first_boundary = i;
+        }
+        status = layout_line(src + pos, i - pos, base_rtl, font, buf,
+                             &shaped_len, &width);
+        if (status != HARF_OK) {
+            return status;
+        }
+        if (width > max_width) {
+            break;
+        }
+        last_fit = i;
+        if (!splits_join(src, src_len, i)) {
+            last_clean = i;
+            last_clean_width = width;
+        }
+    }
+
+    if (last_clean != 0 && last_clean_width * 2 >= max_width) {
+        *end = last_clean;
+    } else if (last_fit != 0) {
+        *end = last_fit;
+    } else if (first_boundary != 0) {
+        *end = first_boundary;
+    } else {
+        *end = limit;
+    }
+    return HARF_OK;
+}
+
+harf_status harf_layout(const uint32_t *src, size_t src_len, int base_rtl,
+                        const harf_font_t *font, int32_t max_width,
+                        harf_glyph_t *glyphs, size_t glyph_cap,
+                        size_t *glyph_len, harf_line_t *lines, size_t line_cap,
+                        size_t *line_len)
+{
+    uint32_t buf[HARF_MAX_LINE_CODEPOINTS];
+    size_t pos = 0;
+    size_t glyph_count = 0;
+    size_t line_count = 0;
+
+    if (src == NULL || font == NULL || glyphs == NULL || glyph_len == NULL ||
+        lines == NULL || line_len == NULL) {
+        return HARF_ERR_INVALID_UTF8;
+    }
+    *glyph_len = 0;
+    *line_len = 0;
+
+    while (pos < src_len) {
+        size_t end = 0;
+        size_t rest;
+        size_t limit;
+        size_t i;
+        size_t shaped_len = 0;
+        int32_t width = 0;
+        harf_status status;
+
+        /* Spaces at the start of a line were dropped at the break, and so is a
+         * mark that follows one: UAX #14 LB9 gives such a mark the class of
+         * what it attaches to, which is the space, and the space is not drawn.
+         * A line that started with a mark would draw a mark with no letter. */
+        {
+            size_t before_spaces = pos;
+
+            while (pos < src_len && is_space_cp(src[pos])) {
+                pos++;
+            }
+            if (pos > before_spaces) {
+                while (pos < src_len && is_transparent(src[pos])) {
+                    pos++;
+                }
+            }
+        }
+        if (pos >= src_len) {
+            break;
+        }
+        if (line_count >= line_cap || glyph_count >= glyph_cap) {
+            *glyph_len = glyph_count;
+            *line_len = line_count;
+            return HARF_ERR_BUFFER_TOO_SMALL;
+        }
+
+        rest = trim_end(src, pos, src_len);
+        if (rest <= pos) {
+            break;
+        }
+
+        /* Does everything that is left fit on one line? */
+        if (rest - pos <= HARF_MAX_LINE_CODEPOINTS) {
+            status = layout_line(src + pos, rest - pos, base_rtl, font, buf,
+                                 &shaped_len, &width);
+            if (status != HARF_OK) {
+                *glyph_len = glyph_count;
+                *line_len = line_count;
+                return status;
+            }
+            if (width <= max_width) {
+                end = rest;
+            }
+        }
+
+        /* Otherwise the last word break that fits. Widths grow as the piece
+         * grows, so the first break that does not fit ends the search. */
+        if (end == 0) {
+            limit = pos + HARF_MAX_LINE_CODEPOINTS;
+            if (limit > rest) {
+                limit = rest;
+            }
+            for (i = pos + 1; i <= limit; i++) {
+                size_t candidate;
+
+                if (!breaks_at_space(src, i)) {
+                    continue;
+                }
+                candidate = trim_end(src, pos, i);
+                if (candidate <= pos) {
+                    continue;
+                }
+                status = layout_line(src + pos, candidate - pos, base_rtl, font,
+                                     buf, &shaped_len, &width);
+                if (status != HARF_OK) {
+                    *glyph_len = glyph_count;
+                    *line_len = line_count;
+                    return status;
+                }
+                if (width <= max_width) {
+                    end = candidate;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        if (end == 0) {
+            status = layout_force_break(src, src_len, pos, base_rtl, font,
+                                        max_width, buf, &end);
+            if (status != HARF_OK) {
+                *glyph_len = glyph_count;
+                *line_len = line_count;
+                return status;
+            }
+        }
+        if (end <= pos) {
+            end = pos + 1; /* never stand still */
+        }
+
+        status = layout_line(src + pos, end - pos, base_rtl, font, buf,
+                             &shaped_len, &width);
+        if (status != HARF_OK) {
+            *glyph_len = glyph_count;
+            *line_len = line_count;
+            return status;
+        }
+        if (glyph_count + shaped_len > glyph_cap) {
+            *glyph_len = glyph_count;
+            *line_len = line_count;
+            return HARF_ERR_BUFFER_TOO_SMALL;
+        }
+
+        lines[line_count].first_glyph = glyph_count;
+        lines[line_count].glyph_count = shaped_len;
+        lines[line_count].src_start = pos;
+        lines[line_count].src_len = end - pos;
+        lines[line_count].width = width;
+        for (i = 0; i < shaped_len; i++) {
+            glyphs[glyph_count].cp = buf[i];
+            glyphs[glyph_count].advance = advance_of(font, buf[i]);
+            glyph_count++;
+        }
+        line_count++;
+        pos = end;
+    }
+
+    *glyph_len = glyph_count;
+    *line_len = line_count;
+    return HARF_OK;
 }
 
 /* ---------- UTF-8 ---------- */

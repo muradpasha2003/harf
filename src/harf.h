@@ -60,6 +60,79 @@ harf_status harf_reorder(const uint32_t *src, size_t src_len, int base_rtl,
 harf_status harf_render(const uint32_t *src, size_t src_len, int base_rtl,
                         uint32_t *dst, size_t dst_cap, size_t *dst_len);
 
+/* ---------- line layout ----------
+ *
+ * Shaping and ordering above work on one line. A display also has to decide
+ * where the lines end, and that decision has to be made before shaping: an
+ * Arabic letter takes its form from its neighbours, so a line broken after
+ * shaping can cut a joined pair in half and leave a final form at the edge of
+ * the screen. harf_layout does breaking, shaping and ordering in one pass.
+ */
+
+/* Advance widths for the font you are drawing with, in pixels.
+ *
+ * advances[] holds one byte per code point in [first, last]; anything outside
+ * that range takes fallback. Pass advances = NULL to give every glyph the
+ * same advance, which is enough for a fixed-width font or for checking a
+ * layout before the real font is wired up. Format characters (ZWSP, ZWNJ,
+ * ZWJ, BOM) always take zero.
+ *
+ * The glyphs harf_layout returns are presentation forms in U+FE70..U+FEFF,
+ * so this table normally covers that range. See examples/arduino/HarfWrap for
+ * how to fill it from a display library. */
+typedef struct {
+    uint16_t first;
+    uint16_t last;
+    const uint8_t *advances;
+    uint16_t fallback;
+} harf_font_t;
+
+/* One glyph to draw. */
+typedef struct {
+    uint32_t cp;      /* code point, a presentation form */
+    uint16_t advance; /* pixels */
+} harf_glyph_t;
+
+/* One laid-out line.
+ *
+ * Its glyphs are glyphs[first_glyph .. first_glyph + glyph_count), already in
+ * visual order: draw them left to right, adding advance to the pen after
+ * each, whatever the paragraph direction. width is the sum of the advances.
+ * src_start and src_len say which part of the input the line came from. */
+typedef struct {
+    size_t first_glyph;
+    size_t glyph_count;
+    size_t src_start;
+    size_t src_len;
+    int32_t width;
+} harf_line_t;
+
+/* Break text into lines that fit max_width pixels, shape and order each line.
+ *
+ * src:        input code points, logical order, one paragraph
+ * base_rtl:   1 for a right-to-left paragraph, 0 for left-to-right
+ * font:       advance widths, see harf_font_t
+ * max_width:  width available for one line, in pixels
+ * glyphs:     output, glyph_cap entries; all lines share this array
+ * lines:      output, line_cap entries
+ * glyph_len, line_len: receive the number of glyphs and lines written; they
+ *             are set on HARF_ERR_BUFFER_TOO_SMALL too, to what fitted
+ *
+ * Lines are filled greedily: the longest run of words that fits, broken at a
+ * space. A word wider than the whole line is broken inside, at a boundary
+ * where the letters do not join when there is one, otherwise between two
+ * letters, which reshapes the two halves independently. A line never holds
+ * more than 256 code points. Spaces at a line break belong to neither line.
+ *
+ * The stack cost is the same order as harf_render: 1 KB of shaping scratch,
+ * which is why a line is capped at 256 code points.
+ */
+harf_status harf_layout(const uint32_t *src, size_t src_len, int base_rtl,
+                        const harf_font_t *font, int32_t max_width,
+                        harf_glyph_t *glyphs, size_t glyph_cap,
+                        size_t *glyph_len, harf_line_t *lines, size_t line_cap,
+                        size_t *line_len);
+
 /* Number of bytes needed for a UTF-8 encoding of one code point, 0 if the
  * code point is not valid. Exposed because callers often need to size a
  * buffer before calling harf_shape_utf8. */
