@@ -14,7 +14,14 @@ harf_demo: $(SRC) examples/demo.c
 test: harf_tests
 	./harf_tests tests/corpus
 
-clean:
-	rm -f harf_tests harf_demo
+# Random inputs checked against the layout invariants, with the sanitizers on.
+harf_fuzz: $(SRC) tests/fuzz_layout.c
+	$(CC) -std=c99 -g -fsanitize=address,undefined -Isrc -o $@ $(SRC) tests/fuzz_layout.c
 
-.PHONY: all test clean
+fuzz: harf_fuzz
+	./harf_fuzz
+
+clean:
+	rm -f harf_tests harf_demo harf_fuzz
+
+.PHONY: all test fuzz clean

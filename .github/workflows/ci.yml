@@ -22,6 +22,12 @@ jobs:
           ${{ matrix.cc }} -std=${{ matrix.std }} -O2 -Wall -Wextra -Wpedantic -Werror \
             -Isrc -o harf_tests src/harf.c src/harf_tables.c tests/run_tests.c
           ./harf_tests tests/corpus
+      - name: Fuzz the layout invariants
+        if: matrix.cc == 'gcc' && matrix.std == 'c99'
+        run: |
+          ${{ matrix.cc }} -std=${{ matrix.std }} -g -fsanitize=address,undefined \
+            -Isrc -o harf_fuzz src/harf.c src/harf_tables.c tests/fuzz_layout.c
+          ./harf_fuzz 5000
       - name: Build the C++ check
         run: |
           g++ -std=c++11 -Wall -Wextra -Werror -Isrc -x c++ -c src/harf.c -o /tmp/harf.o

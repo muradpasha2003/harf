@@ -202,6 +202,7 @@ Or without CMake:
 
 ```sh
 make test
+make fuzz     # random inputs against the layout invariants, with the sanitizers
 ```
 
 ## API
