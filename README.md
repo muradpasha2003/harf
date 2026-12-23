@@ -226,13 +226,16 @@ implements the cursive joining rules from the Unicode Standard using:
 
 The corpus was then checked against two independent implementations:
 
-- **arabic_reshaper** (a separate Python implementation): 32 of 32 comparable
-  cases identical. The one case not compared contains the Allah ligature, which
-  is out of scope here; the difference in the other direction is that
+- **arabic_reshaper** (a separate Python implementation): 48 of 48 comparable
+  cases identical. The three cases not compared are the Allah ligature, which is
+  out of scope here, and the two ZWJ sequences, where arabic_reshaper drops the
+  joiner and `harf` keeps it; the difference in the other direction is that
   arabic_reshaper deletes diacritics by default and `harf` keeps them.
-- **HarfBuzz** with Noto Naskh Arabic: identical glyph sequences for all 28
-  non-ligature cases. The lam-alef cases are not comparable this way because
-  that font draws lam-alef as two glyphs instead of a GSUB ligature.
+- **HarfBuzz** with Noto Naskh Arabic: identical glyph sequences for all 45
+  non-ligature cases, including the ten added on 23 December for heh with yeh
+  above, heh goal and yeh barree. The six lam-alef cases, two of them with a
+  mark between the lam and the alef, are not comparable this way because that
+  font draws lam-alef as two glyphs instead of a GSUB ligature.
 
 `tests/corpus/bidi.tsv` cases are derived by hand from UAX #9 rules L2 and W4,
 with the reasoning written in the file.
