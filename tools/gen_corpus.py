@@ -289,6 +289,21 @@ def main():
     for word in ("بيت", "كتاب", "مدرسة", "سلام", "عربي", "الله", "محمد", "قلم", "شمس", "نور"):
         cases.append([ord(ch) for ch in word])
 
+    # Letters outside the core Arabic block that the table still maps, so a
+    # regression in any of them shows up here: heh with yeh above (right-
+    # joining, Persian), heh goal (dual-joining, Urdu) and yeh barree (right-
+    # joining, Urdu).
+    cases.append([0x06C0])                  # heh with yeh above, isolated
+    cases.append([0x0628, 0x06C0])          # beh joins it, final form
+    cases.append([0x06C0, 0x0628])          # right-joining: no join forward
+    cases.append([0x06C1])                  # heh goal, isolated
+    cases.append([0x0628, 0x06C1])          # beh + heh goal, final
+    cases.append([0x06C1, 0x0628])          # dual-joining: initial form
+    cases.append([0x0628, 0x06C1, 0x0628])  # and the medial form
+    cases.append([0x06D2])                  # yeh barree, isolated
+    cases.append([0x0628, 0x06D2])          # beh + yeh barree, final
+    cases.append([0x06D2, 0x0628])          # right-joining: no join forward
+
     # Tatweel is join-causing and keeps its own code point.
     cases.append([0x0628, 0x0640, 0x0628])
 
