@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   host:
     name: host build and corpus (${{ matrix.cc }}, ${{ matrix.std }})
