@@ -51,7 +51,8 @@ below have nothing at all.
 
 - **Shaping** to Unicode presentation forms (U+FE70..U+FEFF) using the joining
   types from `DerivedJoiningType.txt`. Covers Arabic, Persian, Urdu and the
-  other Arabic-script languages.
+  other Arabic-script languages; the one place it is not complete is described
+  under [letters without every form](#letters-without-every-form).
 - **Required ligatures**: lam followed by one of the four alef variants
   (U+0622, U+0623, U+0625, U+0627) becomes the single ligature glyph. Optional
   typographic ligatures are deliberately not applied.
@@ -70,6 +71,31 @@ below have nothing at all.
 - **UTF-8 helpers**, because embedded code often holds strings as UTF-8.
 - Never longer than its input: one code point in, at most one out, and a
   lam-alef pair produces one.
+
+### Letters without every form
+
+A few letters have fewer presentation forms than their joining type implies.
+U+06BA NOON GHUNNA is dual-joining in `DerivedJoiningType.txt`, but
+`UnicodeData.txt` gives it only an isolated form (FB9E) and a final form (FB9F),
+so there is nothing to draw when it has to join the letter that follows.
+
+harf uses the form the position asks for when the letter has it, and otherwise
+falls back: medial to final, initial to the raw code point, final to isolated.
+So:
+
+| input | output | what happened |
+|---|---|---|
+| `06BA` | `FB9E` | isolated form exists |
+| `0628 06BA` | `FE91 FB9F` | final form exists |
+| `0628 06BA 0628` | `FE91 FB9F FE90` | medial form missing, final used |
+| `06BA 0628` | `06BA FE90` | initial form missing, the letter stays as itself |
+
+The last row is the one to know about: the noon ghunna comes out as a bare code
+point while the letter after it still takes its final form. Leaving the letter
+alone was chosen over inventing a glyph or dropping it, because both of those
+hide the problem. A font that wants to draw that context has to do it with its
+own contextual rules, and the same applies to any other letter in the table
+whose `UnicodeData` entry lists fewer forms than its joining type requires.
 
 ## Line layout
 
