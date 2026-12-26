@@ -206,12 +206,12 @@ rather than adjusting these by hand.
 ## Conformance
 
 It passes all 37 vectors in the [Arabic shaping conformance
-kit](https://github.com/muradpasha2003/arabic-shaping-conformance), 33 shaping
+kit](https://github.com/divan-eg/arabic-shaping-conformance), 33 shaping
 and 4 bidi, a set whose every expected value is derived from the Unicode data
 files rather than copied from an implementation:
 
 ```sh
-git clone https://github.com/muradpasha2003/arabic-shaping-conformance
+git clone https://github.com/divan-eg/arabic-shaping-conformance
 make -C arabic-shaping-conformance/adapters/harf HARF_DIR=$PWD
 node arabic-shaping-conformance/run.mjs \
   --adapter "arabic-shaping-conformance/adapters/harf/harf_adapter"
