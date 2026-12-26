@@ -61,9 +61,11 @@ below have nothing at all.
 - **ZWJ and ZWNJ** with the joining behaviour Unicode gives them: ZWJ is
   join-causing and stays in the output, ZWNJ breaks the join.
 - **Bidi subset**: a single paragraph, right-to-left or left-to-right base
-  direction, embedded Latin runs and digits ordered correctly, and a separator
+  direction, embedded Latin runs and digits ordered correctly, a separator
   between two digits (the comma in `1,234`, the colon in `12:30`) kept inside
-  the number instead of being pulled out of it. This is the part of UAX #9 a
+  the number instead of being pulled out of it, and bracket pairs resolved by
+  UAX #9 rule N0 with rule L4's mirroring, so `(abc)` in an Arabic line keeps
+  the shape and the order a reader expects. This is the part of UAX #9 a
   single-line display needs, not the whole algorithm.
 - **Line breaking and layout** in one call: break at spaces, never inside a
   joined pair, shape each line on its own, order it for the display, and hand
@@ -159,9 +161,13 @@ Named so nobody is surprised:
   presentation forms, or a bitmap font built from one.
 - Line breaking is greedy and word based. No hyphenation, no optimal
   (Knuth-Plass) breaking, no justification, no kashida.
-- The bidi subset is not the whole of UAX #9: no bracket pairing (rule N0) and
-  no mirroring, so a parenthesis keeps its shape in right-to-left text; no
-  explicit embedding codes (LRE/RLE/PDF/isolates); no multi-paragraph text. A
+- The bidi subset is not the whole of UAX #9. Bracket pairing covers round,
+  square and curly brackets in ASCII and fullwidth form, and mirroring covers
+  those plus the guillemets, the fullwidth forms and the ornate Arabic
+  parentheses; the rest of `BidiBrackets.txt` and `BidiMirroring.txt` is not
+  carried, so an exotic bracket stays a neutral and pairs nested deeper than
+  eight stay neutral too. No explicit embedding codes (LRE/RLE/PDF/isolates);
+  no multi-paragraph text. A
   neutral character at the edge of a line takes the paragraph direction, because
   each line is resolved on its own.
 - No mark positioning for Uthmani text: marks are emitted after their letter and
@@ -177,30 +183,32 @@ the object files:
 | item | bytes |
 |---|---|
 | `src/harf_tables.c` (238 letters, 107 marks, 4 ligatures) | 3240 |
-| `src/harf.c` (shaping, bidi, line breaking) | 5178 |
-| total `.text` | 8418 |
+| `src/harf.c` (shaping, bidi, line breaking, brackets) | 6086 |
+| total `.text` | 9326 |
 
-About 8.4 KB of flash in total, and no static RAM: zero `.data`, zero `.bss`.
+About 9.1 KB of flash in total, and no static RAM: zero `.data`, zero `.bss`.
 
 The only RAM is what you pass in, plus fixed stack scratch inside the
 convenience wrappers: 1 KB in `harf_render` and in `harf_layout` (256 code
-points per line, 256 bytes of bidi levels), and 2 KB in `harf_shape_utf8`. Call
+points per line, 256 bytes of bidi levels) plus 128 bytes for the bracket-pair
+stack, and 2 KB in `harf_shape_utf8`. Call
 `harf_shape` and `harf_reorder` directly, or pass smaller buffers, if you would
 rather not spend that stack.
 
 Fits in the flash of an ESP32 alongside everything else, and in an AVR if you
 trim the table.
 
-Measured on the current sources, 19 Dec 2026. An earlier version of this
-section said 5.7 KB, which was a measurement error, and then 6.3 KB before line
-breaking existed. Re-measure with `size` rather than adjusting these by hand.
+Measured on the current sources, 26 Dec 2026. An earlier version of this
+section said 5.7 KB, which was a measurement error, then 6.3 KB before line
+breaking existed, then 8.4 KB before bracket pairing. Re-measure with `size`
+rather than adjusting these by hand.
 
 ## Conformance
 
-It passes all 36 vectors in the [Arabic shaping conformance
-kit](https://github.com/muradpasha2003/arabic-shaping-conformance), a set whose
-every expected value is derived from the Unicode data files rather than copied
-from an implementation:
+It passes all 37 vectors in the [Arabic shaping conformance
+kit](https://github.com/muradpasha2003/arabic-shaping-conformance), 33 shaping
+and 4 bidi, a set whose every expected value is derived from the Unicode data
+files rather than copied from an implementation:
 
 ```sh
 git clone https://github.com/muradpasha2003/arabic-shaping-conformance
@@ -263,8 +271,12 @@ The corpus was then checked against two independent implementations:
   mark between the lam and the alef, are not comparable this way because that
   font draws lam-alef as two glyphs instead of a GSUB ligature.
 
-`tests/corpus/bidi.tsv` cases are derived by hand from UAX #9 rules L2 and W4,
-with the reasoning written in the file.
+`tests/corpus/bidi.tsv` cases are derived by hand from UAX #9 rules L2, W4, N0
+and L4, with the reasoning written in the file. The bracket cases were checked
+against two other implementations: Chrome's rendering agrees with every one of
+them on the order of the characters, and python-bidi agrees on all but the line
+with two bracket pairs, where it resolves the brackets as neutrals instead of by
+N0 and so leaves the two runs in the wrong order.
 
 `tests/corpus/wrap.tsv` cases are derived by hand from the breaking rules above:
 each one records where the lines should start and end, and the runner checks the
