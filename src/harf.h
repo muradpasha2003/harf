@@ -45,11 +45,12 @@ harf_status harf_shape_utf8(const char *src, char *dst, size_t dst_cap,
 /* Reorder a shaped run into visual order for display.
  *
  * This is the part of UAX #9 that a single-line display needs: right-to-left
- * letters, embedded left-to-right words, and digits that stay left-to-right
- * inside a right-to-left line. It does not implement the full algorithm:
- * there are no explicit embedding codes, no bracket pairing (rule N0), and
- * one paragraph per call. Those are documented in README.md under
- * "What this does not do yet".
+ * letters, embedded left-to-right words, digits that stay left-to-right inside
+ * a right-to-left line, and bracket pairs resolved by rule N0 and drawn with
+ * rule L4's mirror image. It does not implement the full algorithm: there are
+ * no explicit embedding codes, the bracket and mirror tables carry a subset of
+ * the Unicode files, and there is one paragraph per call. Those are documented
+ * in README.md under "What it does not do yet".
  *
  * base_rtl: 1 if the paragraph is right-to-left, 0 for left-to-right.
  */
