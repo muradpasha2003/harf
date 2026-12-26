@@ -44,6 +44,22 @@ jobs:
       - run: cmake --build build
       - run: ctest --test-dir build --output-on-failure
 
+  lvgl:
+    name: lvgl example compiles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # The example draws through LVGL's own pipeline, so it is compiled against
+      # the real headers. It is a compile check: the drawing itself was measured
+      # once by hand with a RAM display, and examples/lvgl/README.md says how.
+      - name: LVGL 9.2.2
+        run: git clone --quiet --depth 1 --branch v9.2.2 https://github.com/lvgl/lvgl ../lvgl
+      - name: Compile examples/lvgl/harf_lvgl.c
+        run: |
+          cc -std=c99 -Wall -Wextra -Werror -DLV_CONF_SKIP \
+            -I../lvgl -I../lvgl/src -Isrc \
+            -c examples/lvgl/harf_lvgl.c -o /tmp/harf_lvgl.o
+
   esp32:
     name: esp32 build (arduino-cli)
     runs-on: ubuntu-latest
