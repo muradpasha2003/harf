@@ -151,7 +151,10 @@ Bidi is applied per line, which is what UAX #9 rule L1 asks for at the end of a
 line. What that does not cover is listed under "What it does not do yet".
 
 The example in `examples/arduino/HarfWrap` is the version to start from: it
-fills the advance table from the display and draws the lines.
+fills the advance table from the display and draws the lines. For LVGL 9 there
+is `examples/lvgl/harf_lvgl.c`, which draws through `lv_draw_character()` with
+the presentation-form font built by `lv_font_conv`; its README says what was
+measured and what was not.
 
 ## What it does not do yet
 
