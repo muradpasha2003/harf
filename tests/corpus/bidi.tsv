@@ -18,3 +18,33 @@
 1	0031 002C 0032 0033 0034	0031 002C 0032 0033 0034
 1	0628 0020 0031 002C 0032 0033 0034 0020 0628	0628 0020 0031 002C 0032 0033 0034 0020 0628
 1	0031 0032 003A 0033 0030	0031 0032 003A 0033 0030
+
+# Rule N0: a bracket pair takes the direction of the strong text inside it, and
+# rule L4 draws a character at an odd level with its mirror. Between them the
+# pair around Latin text keeps its shape and its order in a right-to-left line.
+# "(abc)" is levels 1,2,2,2,1; mirroring turns the two brackets into each
+# other, the level-2 run reverses to cba, the level-1 run reverses the whole
+# line, and the two reversals cancel for the Latin but not for the brackets.
+1	0028 0061 0062 0063 0029	0028 0061 0062 0063 0029
+# The same pair after an Arabic word. The opener resolves to R because the
+# strong text before it is R and the text inside is the opposite direction, so
+# it is N0's "set both to the embedding direction" branch; the line reverses as
+# one run and the pair travels with the Latin word it encloses.
+1	0627 0644 0633 0644 0627 0645 0020 0028 0061 0062 0063 0029	0028 0061 0062 0063 0029 0020 0645 0627 0644 0633 0644 0627
+# A pair around right-to-left text: the text inside matches the embedding
+# direction, so both brackets resolve to R and reverse with it, and mirroring
+# leaves the shape the reader expects.
+1	0627 0644 0633 0644 0627 0645 0020 0028 0639 0644 064A 0643 0645 0029	0028 0645 0643 064A 0644 0639 0029 0020 0645 0627 0644 0633 0644 0627
+# Two pairs in one line: each bracket resolves to R, so the space between them
+# is R as well, the two Latin runs are separate level-2 runs, and the line
+# reverses their order. Chrome renders this in exactly this order; python-bidi
+# does not, because it resolves the brackets as neutrals instead of by N0.
+1	0028 0061 0062 0063 0029 0020 0028 0064 0065 0066 0029	0028 0064 0065 0066 0029 0020 0028 0061 0062 0063 0029
+# A left-to-right paragraph: every level is even, so nothing reverses and
+# nothing mirrors.
+0	0061 0062 0063 0020 0028 0064 0065 0066 0029	0061 0062 0063 0020 0028 0064 0065 0066 0029
+# Guillemets are not a bracket pair in BidiBrackets.txt, so N0 leaves them to
+# N1 and N2, which put them at level 1; L4 mirrors them, and the two reversals
+# cancel, so the line comes out unchanged. Mirroring alone would give the
+# wrong shape here, and pairing alone the wrong order.
+1	00AB 0061 0062 0063 00BB	00AB 0061 0062 0063 00BB
