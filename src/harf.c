@@ -319,6 +319,89 @@ static int is_number_separator(uint32_t cp)
            cp == '-';
 }
 
+
+/* UAX #9 rule N0 needs the bracket pairs from BidiBrackets.txt, and rule L4
+ * needs the mirrored character from BidiMirroring.txt. Both files are much
+ * larger than this library is for, so the tables below carry what a display
+ * meets: round, square and curly brackets in ASCII and fullwidth form, and the
+ * mirrors of those plus the guillemets and the ornate Arabic parentheses. A
+ * bracket outside the tables stays a neutral, which is what harf did before
+ * bracket pairing existed. */
+typedef struct {
+    uint32_t cp;
+    uint32_t pair;
+    uint8_t opener;
+} harf_bracket_t;
+
+static const harf_bracket_t harf_brackets[] = {
+    {0x0028u, 0x0029u, 1}, {0x0029u, 0x0028u, 0},
+    {0x005Bu, 0x005Du, 1}, {0x005Du, 0x005Bu, 0},
+    {0x007Bu, 0x007Du, 1}, {0x007Du, 0x007Bu, 0},
+    {0xFF08u, 0xFF09u, 1}, {0xFF09u, 0xFF08u, 0},
+    {0xFF3Bu, 0xFF3Du, 1}, {0xFF3Du, 0xFF3Bu, 0},
+    {0xFF5Bu, 0xFF5Du, 1}, {0xFF5Du, 0xFF5Bu, 0}
+};
+
+#define HARF_BRACKET_COUNT (sizeof(harf_brackets) / sizeof(harf_brackets[0]))
+
+static int bracket_index(uint32_t cp)
+{
+    size_t i;
+
+    for (i = 0; i < HARF_BRACKET_COUNT; i++) {
+        if (harf_brackets[i].cp == cp) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+static const uint32_t harf_mirrors[][2] = {
+    {0x0028u, 0x0029u}, {0x005Bu, 0x005Du}, {0x007Bu, 0x007Du},
+    {0x00ABu, 0x00BBu}, {0x2039u, 0x203Au}, {0xFD3Eu, 0xFD3Fu},
+    {0xFF08u, 0xFF09u}, {0xFF3Bu, 0xFF3Du}, {0xFF5Bu, 0xFF5Du},
+    {0xFF5Fu, 0xFF60u}, {0xFF62u, 0xFF63u}
+};
+
+static uint32_t mirror_of(uint32_t cp)
+{
+    size_t i;
+
+    for (i = 0; i < sizeof(harf_mirrors) / sizeof(harf_mirrors[0]); i++) {
+        if (harf_mirrors[i][0] == cp) {
+            return harf_mirrors[i][1];
+        }
+        if (harf_mirrors[i][1] == cp) {
+            return harf_mirrors[i][0];
+        }
+    }
+    return cp;
+}
+
+/* The direction N0 looks for inside a bracket pair: a bracket it has already
+ * resolved, a strong letter, or a number, which N0 treats as right-to-left.
+ * A resolved bracket is recognised by its level: every bracket starts at 0xFF
+ * and only N0 gives it a real one, so the level carries the direction and the
+ * pass needs no second array of bracket directions. */
+static int strong_dir(uint32_t cp, uint8_t level)
+{
+    int cls = class_of(cp);
+
+    if (cls == HARF_CLASS_ON && level != 0xFF && bracket_index(cp) >= 0) {
+        return level == 1 ? HARF_CLASS_R : HARF_CLASS_L;
+    }
+    if (cls == HARF_CLASS_R) {
+        return HARF_CLASS_R;
+    }
+    if (cls == HARF_CLASS_L) {
+        return HARF_CLASS_L;
+    }
+    if (cls == HARF_CLASS_EN) {
+        return HARF_CLASS_R;
+    }
+    return 0;
+}
+
 static void reverse_range(uint32_t *buf, size_t start, size_t end)
 {
     while (start + 1 < end) {
@@ -375,6 +458,100 @@ harf_status harf_reorder(const uint32_t *src, size_t src_len, int base_rtl,
         }
     }
 
+    /* UAX #9 rule N0: a bracket pair takes the direction of the strong text it
+     * encloses, which is what keeps "(abc)" in an Arabic line from coming out
+     * as ")abc(". The pairs are found with the stack BD16 describes and
+     * resolved in the order their opening bracket appears, so an enclosing pair
+     * is settled before the pairs inside it. */
+    {
+        size_t open_at[8];
+        size_t close_at[8];
+        size_t stack_at[8];
+        int stack_idx[8];
+        int pair_count = 0;
+        int depth = 0;
+        const int limit = (int)(sizeof(open_at) / sizeof(open_at[0]));
+        size_t p;
+
+        for (i = 0; i < src_len; i++) {
+            int bi = bracket_index(src[i]);
+            int found = -1;
+            int k;
+
+            if (bi < 0) {
+                continue;
+            }
+            if (harf_brackets[bi].opener) {
+                if (depth < limit) {
+                    stack_at[depth] = i;
+                    stack_idx[depth] = bi;
+                    depth++;
+                }
+                continue;
+            }
+            for (k = depth - 1; k >= 0; k--) {
+                if (harf_brackets[stack_idx[k]].pair == src[i]) {
+                    found = k;
+                    break;
+                }
+            }
+            if (found < 0) {
+                continue; /* BD16: an unmatched closer leaves the stack alone */
+            }
+            if (pair_count < limit) {
+                int at = pair_count;
+
+                while (at > 0 && open_at[at - 1] > stack_at[found]) {
+                    open_at[at] = open_at[at - 1];
+                    close_at[at] = close_at[at - 1];
+                    at--;
+                }
+                open_at[at] = stack_at[found];
+                close_at[at] = i;
+                pair_count++;
+            }
+            depth = found;
+        }
+
+        for (p = 0; p < (size_t)pair_count; p++) {
+            size_t open = open_at[p];
+            size_t close = close_at[p];
+            int e = base ? HARF_CLASS_R : HARF_CLASS_L;
+            int o = base ? HARF_CLASS_L : HARF_CLASS_R;
+            int found_e = 0;
+            int found_o = 0;
+            int dir;
+            size_t k;
+
+            for (k = open + 1; k < close; k++) {
+                int cls = strong_dir(src[k], levels[k]);
+                if (cls == e) {
+                    found_e = 1;
+                } else if (cls == o) {
+                    found_o = 1;
+                }
+            }
+            if (found_e) {
+                dir = e;
+            } else if (found_o) {
+                int before = base ? HARF_CLASS_R : HARF_CLASS_L;
+
+                for (k = open; k > 0; k--) {
+                    int cls = strong_dir(src[k - 1], levels[k - 1]);
+                    if (cls == HARF_CLASS_R || cls == HARF_CLASS_L) {
+                        before = cls;
+                        break;
+                    }
+                }
+                dir = (before == o) ? o : e;
+            } else {
+                continue; /* nothing strong inside: N1 and N2 decide */
+            }
+            levels[open] = (uint8_t)(dir == HARF_CLASS_R ? 1 : (base ? 2 : 0));
+            levels[close] = levels[open];
+        }
+    }
+
     /* Neutrals, by UAX #9 rules N1 and N2: a run of neutrals between two
      * strong characters of the same direction takes that direction, otherwise
      * it takes the paragraph direction. Getting this wrong is what puts the
@@ -426,6 +603,16 @@ harf_status harf_reorder(const uint32_t *src, size_t src_len, int base_rtl,
         resolved = (before == after) ? before : (base ? HARF_CLASS_R : HARF_CLASS_L);
         for (k = start; k < end; k++) {
             levels[k] = (uint8_t)(resolved == HARF_CLASS_R ? 1 : (base ? 2 : 0));
+        }
+    }
+
+    /* UAX #9 rule L4: a character at an odd level is drawn with its mirror
+     * image, so an opening bracket that resolved right-to-left comes out as the
+     * closing one and the font draws it facing the right way. Mirroring is a
+     * property of the character, so it is applied before reordering. */
+    for (i = 0; i < src_len; i++) {
+        if ((levels[i] & 1u) != 0u) {
+            dst[i] = mirror_of(src[i]);
         }
     }
 
